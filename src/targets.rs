@@ -467,7 +467,9 @@ fn sed_info(args: &[String]) -> (bool, bool, Vec<String>) {
                     if next_is_value {
                         i += 1;
                     }
-                    if !cfg!(target_os = "macos") {
+                    // GNU の -lN は後ろが数字なら値。数字でない文字が続く形(`-li` など)は GNU でも値の誤りで動かないが、
+                    // 止める側に倒して後ろを旗として読み続ける(-i を見落とさない)
+                    if !cfg!(target_os = "macos") && ch[k + 1..].iter().all(|d| d.is_ascii_digit()) {
                         break;
                     }
                 }
