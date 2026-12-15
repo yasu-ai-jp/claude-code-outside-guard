@@ -1,0 +1,83 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --locked
+
+  build:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            asset: outside_guard-macos-arm64
+            exe: outside_guard
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            asset: outside_guard-macos-x86_64
+            exe: outside_guard
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            asset: outside_guard-linux-x86_64
+            exe: outside_guard
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            asset: outside_guard-windows-x86_64.exe
+            exe: outside_guard.exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Install musl tools
+        if: matrix.target == 'x86_64-unknown-linux-musl'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Rename
+        shell: bash
+        run: cp "target/${{ matrix.target }}/release/${{ matrix.exe }}" "${{ matrix.asset }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.asset }}
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Create release and attach binaries
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ github.ref_name }}
+          REPO_NAME: ${{ github.repository }}
+        run: |
+          set -eu
+          files="outside_guard-macos-arm64 outside_guard-macos-x86_64 outside_guard-linux-x86_64 outside_guard-windows-x86_64.exe"
+          args=""
+          for f in $files; do
+            [ -f "dist/$f" ] || { echo "missing artifact: $f" >&2; exit 1; }
+            args="$args dist/$f"
+          done
+          gh release create "$TAG_NAME" $args --repo "$REPO_NAME" --title "$TAG_NAME" --generate-notes --verify-tag
